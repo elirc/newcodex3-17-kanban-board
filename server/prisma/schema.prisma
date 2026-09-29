@@ -1,0 +1,116 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BoardRole {
+  OWNER
+  MEMBER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+model User {
+  id        String        @id @default(cuid())
+  email     String        @unique
+  name      String
+  boards    BoardMember[]
+  cards     CardAssignee[]
+  createdAt DateTime      @default(now())
+}
+
+model Board {
+  id          String            @id @default(cuid())
+  name        String
+  members     BoardMember[]
+  lists       List[]
+  invitations BoardInvitation[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model BoardMember {
+  id      String    @id @default(cuid())
+  boardId String
+  board   Board     @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  userId  String
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role    BoardRole @default(MEMBER)
+
+  @@unique([boardId, userId])
+}
+
+model List {
+  id        String   @id @default(cuid())
+  boardId   String
+  board     Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  title     String
+  rank      String
+  cards     Card[]
+  createdAt DateTime @default(now())
+
+  @@index([boardId, rank])
+}
+
+model Card {
+  id          String         @id @default(cuid())
+  listId      String
+  list        List           @relation(fields: [listId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  rank        String
+  dueDate     DateTime?
+  labels      String[]       @default([])
+  assignees   CardAssignee[]
+  activity    ActivityLog[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([listId, rank])
+}
+
+model CardAssignee {
+  id     String @id @default(cuid())
+  cardId String
+  card   Card   @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([cardId, userId])
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  cardId    String
+  card      Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  actorId   String
+  actorName String
+  action    String
+  metadata  Json
+  createdAt DateTime @default(now())
+
+  @@index([cardId, createdAt])
+}
+
+model BoardInvitation {
+  id        String           @id @default(cuid())
+  boardId   String
+  board     Board            @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  email     String
+  tokenHash String           @unique
+  status    InvitationStatus @default(PENDING)
+  expiresAt DateTime
+  createdBy String
+  createdAt DateTime         @default(now())
+
+  @@index([email, status])
+}

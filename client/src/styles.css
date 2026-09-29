@@ -1,0 +1,67 @@
+body {
+  margin: 0;
+  background: #eef1f4;
+  color: #1d252d;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+.board-shell {
+  padding: 28px;
+}
+
+.board-header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.lists {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(3, minmax(240px, 1fr));
+}
+
+.list {
+  background: #f8fafc;
+  border: 1px solid #d8dee6;
+  border-radius: 8px;
+  min-height: 420px;
+  padding: 12px;
+}
+
+.list h2 {
+  font-size: 16px;
+  margin: 4px 4px 12px;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #d3dae3;
+  border-radius: 8px;
+  cursor: grab;
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 12px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meta span,
+.meta time {
+  background: #e8f0ec;
+  border-radius: 999px;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+button {
+  border: 1px solid #a9b4c0;
+  border-radius: 6px;
+  padding: 8px 12px;
+}
