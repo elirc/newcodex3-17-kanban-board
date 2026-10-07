@@ -1,131 +1,152 @@
 # Kanban Board Upskill Lab
 
-This guide uses the Trello-lite app to teach nested state, fractional ordering, invite tokens, membership boundaries, audit logs, and full-stack interview reasoning.
+This guide uses the Trello-lite app to teach nested state, lexicographic ordering, invite tokens, membership boundaries, audit logs, and full-stack interview reasoning.
 
-## Fast Track
+## Before You Start: This Repo Is Not Runnable On Its Own
 
-**Inferred commands:** from [server/package.json](../server/package.json) and [client/package.json](../client/package.json).
+This repo is a standalone copy of `apps/17-kanban-board` from the parent monorepo [elirc/newcodex3](https://github.com/elirc/newcodex3). It imports `@learning/shared` (`requireAuth`, `asyncRoute`, `errorHandler`, `ConflictError`, `NotFoundError`), and both `tsconfig.json` files extend `../../../tsconfig.base.json`. Those exist only in the parent repo, and the `-w` workspace commands need its root `package.json`. There are no tests or migrations.
 
-| Goal | Command | Status |
-| --- | --- | --- |
-| Install | `npm install` from repo root | Inferred, not run |
-| Run API | `npm run dev -w @learning/kanban-board-server` | Inferred, not run |
-| Run UI | `npm run dev -w @learning/kanban-board-client` | Inferred, not run |
-| Typecheck | `npm run typecheck -w @learning/kanban-board-server` | Inferred, not run |
-| Seed | `npm run seed -w @learning/kanban-board-server` | Inferred, not run |
+**Inferred commands (not run; only work from the newcodex3 root):**
+
+| Goal | Command |
+| --- | --- |
+| Install | `npm install` |
+| Run API (port 4017 by default) | `npm run dev -w @learning/kanban-board-server` |
+| Run UI | `npm run dev -w @learning/kanban-board-client` |
+| Typecheck | `npm run typecheck -w @learning/kanban-board-server` |
+| Seed (needs `DATABASE_URL` and migrations) | `npm run seed -w @learning/kanban-board-server` |
+
+What you **can** run with nothing installed: [rank.ts](../server/src/boards/rank.ts) has no imports, so Node 22.6+ can load it directly with `--experimental-strip-types` (Node 23.6+ needs no flag). Several exercises below use that.
 
 First files to open:
 
 1. [schema.prisma](../server/prisma/schema.prisma#L10-L116) - board/list/card/member/invite model.
 2. [rank.ts](../server/src/boards/rank.ts#L1-L34) - lexicographic rank generation.
-3. [boards/service.ts](../server/src/boards/service.ts#L7-L132) - membership checks, card moves, audit logs.
+3. [boards/service.ts](../server/src/boards/service.ts#L7-L132) - membership checks, card create/move/update, activity logs.
 4. [invitations/service.ts](../server/src/invitations/service.ts#L7-L53) - token lifecycle.
-5. [App.tsx](../client/src/App.tsx#L23-L70) - nested UI state and drag/drop mock.
-
-Fast win: add a visible "no cards" empty state per list in [App.tsx](../client/src/App.tsx#L51-L66). Teach-back: explain why UI drag/drop is not enough without persisted ranks in [rank.ts](../server/src/boards/rank.ts#L10-L30).
+5. [index.ts](../server/src/index.ts#L14-L17) - the demo identity middleware.
+6. [App.tsx](../client/src/App.tsx#L23-L70) - nested UI state and HTML5 drag/drop mock (no API calls).
 
 ## System Map
 
 ```text
-React board state
+React board state (local only)
   -> drag/drop intent
-    -> card move route
-      -> board membership guard
+    -> POST /api/boards/cards/move
+      -> assertBoardMember(boardId from body)
         -> rankBetween()
-          -> card update + activity log transaction
+          -> card update + activity log in one transaction
 ```
 
-| Layer | Owns | Anchors | Senior boundary check |
+| Layer | Owns | Anchors | Boundary check |
 | --- | --- | --- | --- |
 | UI | Local nested lists/cards and drag intent | [App.tsx](../client/src/App.tsx#L23-L43) | UI should not invent authorization |
+| Identity | Demo user from headers | [index.ts](../server/src/index.ts#L14-L17) | Always sets a user, defaulting to `demo-user`, so `requireAuth` never rejects |
 | Domain utility | Rank math | [rank.ts](../server/src/boards/rank.ts#L10-L34) | Pure function, easy to unit test |
-| Board service | Membership, moves, metadata, audit | [boards/service.ts](../server/src/boards/service.ts#L7-L132) | Mutations should write activity consistently |
-| Invite service | Secure token creation and acceptance | [invitations/service.ts](../server/src/invitations/service.ts#L7-L53) | Token must be hashed at rest |
-| Persistence | Board hierarchy and indexes | [schema.prisma](../server/prisma/schema.prisma#L31-L116) | Indexes must match ordering queries |
+| Board service | Membership, cards, audit | [boards/service.ts](../server/src/boards/service.ts#L7-L132) | Checks membership of the `boardId` the client sends, not of the card or list |
+| Invite service | Token creation and acceptance | [invitations/service.ts](../server/src/invitations/service.ts#L7-L53) | Token hashed at rest (SHA-256) |
+| Persistence | Hierarchy and rank indexes | [schema.prisma](../server/prisma/schema.prisma#L31-L116) | `@@index([listId, rank])` matches the card ordering query |
 
 ## Domain Glossary
 
 | Term | Meaning | Where |
 | --- | --- | --- |
 | Board | Workspace containing lists, members, invitations | [schema.prisma](../server/prisma/schema.prisma#L31-L39) |
+| BoardMember | User on a board with `OWNER` or `MEMBER` | [schema.prisma](../server/prisma/schema.prisma#L41-L50) |
 | List | Ordered column within a board | [schema.prisma](../server/prisma/schema.prisma#L52-L62) |
 | Card | Ordered task with labels, assignees, due date | [schema.prisma](../server/prisma/schema.prisma#L64-L79) |
-| Rank | Sort key used for reorder persistence | [rank.ts](../server/src/boards/rank.ts#L1-L34) |
-| ActivityLog | Card audit trail | [schema.prisma](../server/prisma/schema.prisma#L91-L102) |
-| BoardInvitation | One-time invite with hashed token | [schema.prisma](../server/prisma/schema.prisma#L104-L116) |
+| Rank | String sort key from a 62-character alphabet (`0-9A-Za-z`) | [rank.ts](../server/src/boards/rank.ts#L1-L34) |
+| ActivityLog | Card audit trail (`card.created`, `card.moved`, `card.updated`) | [schema.prisma](../server/prisma/schema.prisma#L91-L102) |
+| BoardInvitation | Invite with hashed token, 7-day expiry | [schema.prisma](../server/prisma/schema.prisma#L104-L116) |
 
 ## Key Flows
 
 ### Flow: Load Board
 
-| Step | Owner | File | What happens | Risk |
-| --- | --- | --- | --- | --- |
-| Membership | Service | [boards/service.ts](../server/src/boards/service.ts#L7-L10) | Confirms actor belongs to board | IDOR if missing |
-| Query | Service | [boards/service.ts](../server/src/boards/service.ts#L25-L43) | Includes members, lists, cards, assignees | Large boards can overfetch |
-| Ordering | DB | [schema.prisma](../server/prisma/schema.prisma#L61-L78) | Uses rank indexes | Rank compaction may be needed later |
+| Step | File | What happens | Risk |
+| --- | --- | --- | --- |
+| Membership | [boards/service.ts](../server/src/boards/service.ts#L7-L11) | Non-members get `NotFoundError` (404), which hides whether the board exists | |
+| Query | [boards/service.ts](../server/src/boards/service.ts#L25-L43) | One nested include: members, lists by rank, cards by rank, assignees | Overfetch on large boards |
 
 Drill: draw the nested JSON shape returned by [getBoard](../server/src/boards/service.ts#L25-L43).
 
 ### Flow: Move Card
 
-| Step | Owner | File | What happens | Data shape | Risk |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Service | [boards/service.ts](../server/src/boards/service.ts#L66-L68) | Checks board membership | `SessionUser`, `boardId` | IDOR |
-| 2 | Transaction | [boards/service.ts](../server/src/boards/service.ts#L69-L99) | Loads moved, before, after cards | Card rows | Concurrent moves |
-| 3 | Rank | [rank.ts](../server/src/boards/rank.ts#L10-L30) | Calculates rank between neighbors | string | Dense ranks |
-| 4 | Audit | [boards/service.ts](../server/src/boards/service.ts#L88-L96) | Writes `card.moved` activity | JSON metadata | Missing audit if write splits |
-
-What juniors miss: `beforeCardId` and `afterCardId` are both target-list-relative; this is guarded at [boards/service.ts](../server/src/boards/service.ts#L76-L78).
+| Step | File | What happens | Risk |
+| --- | --- | --- | --- |
+| 1 | [boards/service.ts](../server/src/boards/service.ts#L66-L67) | Checks membership of `input.boardId` | The card, its list, and `toListId` are never checked against that board |
+| 2 | [boards/service.ts](../server/src/boards/service.ts#L69-L78) | Loads the card and optional neighbours in parallel; neighbours must be in `toListId` | Concurrent moves of neighbours |
+| 3 | [boards/service.ts](../server/src/boards/service.ts#L80-L86) | `rank: rankBetween(after?.rank, before?.rank)` | Argument order encodes the meaning of "before"/"after" (see exercise 3) |
+| 4 | [boards/service.ts](../server/src/boards/service.ts#L88-L96) | Writes `card.moved` with `fromListId`, `toListId`, `rank` on the same `tx` | |
 
 ### Flow: Invite User
 
-| Step | Owner | File | What happens | Risk |
-| --- | --- | --- | --- | --- |
-| Owner check | Service | [invitations/service.ts](../server/src/invitations/service.ts#L11-L13) | Only owners invite | Role escalation |
-| Token | Service | [invitations/service.ts](../server/src/invitations/service.ts#L15-L23) | Generates token, stores hash, expiry | Token leakage |
-| Accept | Service | [invitations/service.ts](../server/src/invitations/service.ts#L35-L53) | Checks token, status, expiry, email, upserts member | Replay if status not updated |
+| Step | File | What happens | Risk |
+| --- | --- | --- | --- |
+| Owner check | [invitations/service.ts](../server/src/invitations/service.ts#L12-L13) | Non-owners get `ConflictError` (409) | 403 would describe it better |
+| Token | [invitations/service.ts](../server/src/invitations/service.ts#L15-L23) | 32 random bytes, base64url; only the SHA-256 hash is stored | Raw token returned in the API response as `delivery.inviteUrl`; no email is sent |
+| Accept | [invitations/service.ts](../server/src/invitations/service.ts#L35-L52) | Looks up by hash, requires `PENDING` and unexpired, compares email, upserts member, marks `ACCEPTED`, all in one transaction | Email comes from the spoofable `x-user-email` header in this demo |
+
+## Findings From Reading The Code
+
+1. **Cross-board IDOR.** `createCard`, `moveCard`, and `updateCardMetadata` all assert membership of the `boardId` in the request body, then act on `listId` / `cardId` / `toListId` without checking they belong to that board. A member of board A can pass board A's id and move or edit a card on board B. `updateCardMetadata` also accepts any `assigneeIds`, members or not.
+2. **Non-atomic create.** [createCard](../server/src/boards/service.ts#L45-L64) writes the card, then logs activity through `logCardActivity`, which uses the global `prisma` client, not a transaction. Move and update use `tx` correctly.
+3. **Unused statuses.** `REVOKED` and `EXPIRED` exist in the schema but nothing writes them; expiry is enforced only by the date comparison at [invitations/service.ts](../server/src/invitations/service.ts#L39).
+4. **Unused helper.** `initialRank` in [rank.ts](../server/src/boards/rank.ts#L32-L34) is exported but never imported.
+5. **UI drop-on-same-list bug.** In [App.tsx](../client/src/App.tsx#L35-L38), the `fromListId` branch returns first. Dropping a card on the list it came from filters it out and never re-adds it, so the card disappears.
+6. **Collation risk.** JavaScript compares ranks by code unit (`"B" < "a"`). A PostgreSQL database with a non-`C` collation may sort `"a"` before `"B"`, so `orderBy: { rank: "asc" }` could disagree with `rankBetween`. Confirm the collation before trusting mixed-case ranks.
+
+## Exercises
+
+Run these from the repo root.
+
+1. **Compute ranks by hand, then verify.** Goal: predict `rankBetween(null, null)`, `rankBetween("U", null)`, `rankBetween("j", null)`, and `rankBetween("U", "j")`.
+   **Check:** `node --experimental-strip-types -e "import('./server/src/boards/rank.ts').then(m=>console.log(m.rankBetween(null,null), m.rankBetween('U',null), m.rankBetween('j',null), m.rankBetween('U','j')))"` prints `U j r b`. The first three are exactly the list ranks the seed produces.
+
+2. **Find the guard.** Goal: what happens if `before >= after`?
+   **Check:** the same command with `m.rankBetween('j','U')` throws `before rank must be lower than after rank` ([rank.ts](../server/src/boards/rank.ts#L11-L13)). Then predict `rankBetween('U','V')` (adjacent characters) and confirm it prints `UU`: the loop appends a character when there is no room.
+
+3. **Decode "before" and "after".** Goal: the service calls `rankBetween(after?.rank, before?.rank)`. Write one sentence defining what `beforeCardId` means for the API caller.
+   **Check:** since `rankBetween`'s first argument must be the lower rank, `afterCardId` is the card the moved card goes after (lower rank) and `beforeCardId` is the card it goes before (higher rank). If your sentence says the opposite, the call would throw for any valid neighbour pair.
+
+4. **Prove the IDOR.** Goal: list which inputs to `moveCard` are checked against `boardId`.
+   **Check:** `grep -n "boardId" server/src/boards/service.ts` prints 11 lines: the guard itself (7-8), four function signatures (25, 45, 66, 102), four `assertBoardMember` calls (26, 46, 67, 103), and `getBoard`'s own lookup (29). No query filters a card or list by board.
+
+5. **Count audit writes.** Goal: list every mutation and whether its activity log shares a transaction.
+   **Check:** `grep -n "activityLog.create" server/src/boards/service.ts` prints 3 lines: 14 (the non-transactional helper used by `createCard`), 88 (`tx`, move), 120 (`tx`, update).
+
+6. **Find the UI bug.** Goal: explain what happens when you drop a card on its own list.
+   **Check:** read [App.tsx](../client/src/App.tsx#L35-L38). For `toListId === fromListId`, the first `if` returns the filtered list and the second never runs. Also note the Invite button at line 49 has no `onClick`.
+
+7. **Inventory the seed.** Goal: describe the demo data.
+   **Check:** `grep -c "prisma.user.create" server/prisma/seed.ts` prints `2`. You should find 1 board, 2 members (owner `demo-user` and Sam), 3 lists, 2 cards, and no activity logs or invitations. The owner's id is `demo-user`, which matches the header default in [index.ts](../server/src/index.ts#L15).
 
 ## Stack Mastery
 
-**Lexicographic ordering:** [rankBetween](../server/src/boards/rank.ts#L10-L30) creates a sortable key between two existing keys. In interviews, explain that this avoids renumbering every card after a drag. Senior add-on: discuss rank growth and background compaction.
+**Lexicographic ordering:** [rankBetween](../server/src/boards/rank.ts#L10-L30) creates a key between two neighbours, so a move updates one row instead of renumbering a list. Generated keys never end in `0` (the midpoint is always above `low`), which keeps room to insert before them. Senior add-on: rank growth and compaction.
 
-**Nested React state:** [App.tsx](../client/src/App.tsx#L30-L40) updates nested list/card arrays immutably. Pitfall: mutating `list.cards.push(card)` can break React rendering assumptions.
+**Nested React state:** [App.tsx](../client/src/App.tsx#L30-L40) rebuilds the lists array and the two affected `cards` arrays immutably. Pitfall: `list.cards.push(card)` mutates state React already holds.
 
-**Token security:** [invitations/service.ts](../server/src/invitations/service.ts#L7-L23) hashes tokens at rest. Interview answer: raw token is only shown once in the invite URL; database stores the verifier hash.
+**Token security:** the raw invite token appears once in the invite URL; the database stores only its hash, so a database leak does not leak usable invites.
 
 ## Pattern Cards
 
 ### Pattern: Membership Guard
 
-**Problem:** Prevent cross-board access.
-**Real example:** [boards/service.ts](../server/src/boards/service.ts#L7-L10).
-**Second example:** Owner-only invite check at [invitations/service.ts](../server/src/invitations/service.ts#L11-L13).
-**Failure modes:** checking auth but not board membership.
-**Drill:** Find every exported service and confirm it calls a board/member guard.
-
-### Pattern: Rank Between Neighbors
-
-**Problem:** Persist drag/drop order cheaply.
-**Real example:** [rank.ts](../server/src/boards/rank.ts#L10-L30).
-**Second example:** used in create at [boards/service.ts](../server/src/boards/service.ts#L48-L59) and move at [boards/service.ts](../server/src/boards/service.ts#L80-L85).
-**Failure modes:** rank exhaustion, invalid neighbor order, stale client positions.
-**Drill:** Calculate a rank between `U` and `j` by hand.
+**Real example:** [assertBoardMember](../server/src/boards/service.ts#L7-L11). **Second example:** owner-only invite at [invitations/service.ts](../server/src/invitations/service.ts#L12-L13).
+**Failure mode in this repo:** guarding the board id the client sends instead of the board that owns the resource (finding 1).
 
 ### Pattern: Activity Log Coupled To Mutation
 
-**Problem:** Preserve card history.
-**Real example:** [boards/service.ts](../server/src/boards/service.ts#L88-L96).
-**Second example:** card update log at [boards/service.ts](../server/src/boards/service.ts#L120-L128).
-**Failure modes:** logging only from the client, missing actor metadata.
+**Real example:** [boards/service.ts](../server/src/boards/service.ts#L88-L96). **Second example:** [boards/service.ts](../server/src/boards/service.ts#L120-L128).
+**Counter-example:** `createCard` (finding 2).
 
 ## Code Reading Gym
 
-Annotation drills:
-
-1. [rank.ts](../server/src/boards/rank.ts#L10-L30): annotate loop invariant and termination condition.
+1. [rank.ts](../server/src/boards/rank.ts#L10-L30): annotate the loop invariant and why it terminates.
 2. [boards/service.ts](../server/src/boards/service.ts#L69-L99): annotate transaction inputs, rank output, audit side effect.
-3. [invitations/service.ts](../server/src/invitations/service.ts#L35-L53): annotate replay prevention.
-4. [App.tsx](../client/src/App.tsx#L27-L43): annotate optimistic UI assumptions.
+3. [invitations/service.ts](../server/src/invitations/service.ts#L35-L52): annotate replay prevention (status flip to `ACCEPTED` in the same transaction).
+4. [App.tsx](../client/src/App.tsx#L27-L43): annotate the optimistic UI assumptions.
 
 Fake-code contrast:
 
@@ -134,88 +155,61 @@ Fake-code contrast:
 await prisma.card.update({ where: { id: cardId }, data: { listId: toListId, position: 3 } });
 ```
 
-Better shape: use [rankBetween](../server/src/boards/rank.ts#L10-L30), validate neighbor cards at [boards/service.ts](../server/src/boards/service.ts#L76-L78), and write activity in the same transaction at [boards/service.ts](../server/src/boards/service.ts#L88-L96).
-
-Review kata: a PR stores raw invite tokens. Blocking finding: secrets at rest. Point to [hashToken](../server/src/invitations/service.ts#L7-L9).
+Better shape: use `rankBetween`, validate neighbours, and write activity in the same transaction, as [moveCard](../server/src/boards/service.ts#L66-L100) does. Then add the missing board-ownership check.
 
 ## Quality Engineering
 
-Testing recipes:
+No tests exist. Proposed:
 
-- Unit test `rankBetween(null, null)` and invalid `before >= after` at [rank.ts](../server/src/boards/rank.ts#L10-L13).
-- Service test move across lists and verify activity log at [boards/service.ts](../server/src/boards/service.ts#L69-L99).
-- Permission test non-member cannot load board at [boards/service.ts](../server/src/boards/service.ts#L25-L27).
-- Invite test expired token fails at [invitations/service.ts](../server/src/invitations/service.ts#L37-L40).
-- UI test drag/drop changes local list membership at [App.tsx](../client/src/App.tsx#L27-L43).
+- Unit: `rankBetween` for `(null, null)`, adjacent characters, and `before >= after` (exercises 1-2 are the test cases).
+- Service: move across lists writes one `card.moved` row; moving a card from another board is rejected (fails today).
+- Invite: expired token, wrong email, and second acceptance all fail.
+- UI: dropping on the same list keeps the card (fails today).
 
 Debug scenarios:
 
-1. Card appears in wrong list: check UI `fromListId`, then persisted `listId` at [boards/service.ts](../server/src/boards/service.ts#L80-L85).
-2. Activity missing: inspect whether code used service path with [activityLog.create](../server/src/boards/service.ts#L88-L96).
-3. Invite accepted by wrong user: inspect email equality at [invitations/service.ts](../server/src/invitations/service.ts#L39-L40).
-4. Board loads slowly: inspect broad include tree at [boards/service.ts](../server/src/boards/service.ts#L28-L41).
-
-Security checklist:
-
-- Every board read/write must assert membership.
-- Owner-only operations must check `BoardRole.OWNER`.
-- Invite tokens must be high entropy and hashed.
-- Invite acceptance must check status, expiry, and recipient email.
-- Avoid leaking activity metadata across boards.
+1. Card appears in wrong order: check which neighbour the client sent as `beforeCardId` vs `afterCardId` (exercise 3).
+2. Activity missing for a new card: `createCard` crashed between the two writes.
+3. Invite accepted by wrong user: compare the stored lowercase email with `x-user-email`.
 
 ## Contribution Practice
 
 Good first tickets:
 
-1. Add rank unit tests. Skills: pure function testing. Anchor: [rank.ts](../server/src/boards/rank.ts#L10-L34).
-2. Add no-card empty state. Skills: React conditional render. Anchor: [App.tsx](../client/src/App.tsx#L51-L66).
-3. Add invite revoked status handling. Skills: validation. Anchor: [invitations/service.ts](../server/src/invitations/service.ts#L37-L40).
-4. Add activity action constants. Skills: type safety. Anchor: [boards/service.ts](../server/src/boards/service.ts#L13-L22).
-5. Add board-member route test plan. Skills: IDOR thinking. Anchor: [boards/service.ts](../server/src/boards/service.ts#L7-L10).
+1. Add `rankBetween` unit tests.
+2. Fix the same-list drop in `App.tsx` and add an empty-list state.
+3. Wrap `createCard` and its activity log in one `$transaction`.
+4. Add action-name constants for the three activity actions.
 
 Mid-level tickets:
 
-1. Add rank compaction job with migration-free design and tests.
-2. Add paginated activity log per card.
-3. Add board role management with owner transfer rules.
-4. Add optimistic UI reconciliation after persisted move.
+1. Check that `listId`, `toListId`, and `cardId` belong to `boardId` (one query joining `card -> list -> boardId`).
+2. Restrict `assigneeIds` to board members.
+3. Add invite revocation that writes `REVOKED`.
 
 Senior projects:
 
-1. Design real-time collaborative board updates.
-2. Design audit-log retention and privacy policy.
-3. Design large-board query pagination and virtualization.
+1. Real-time collaborative board updates with conflict handling.
+2. Rank compaction and collation-safe ordering.
+3. Large-board pagination and virtualization.
 
 ## Interview Prep From This App
 
-Language/runtime:
-
-- Explain why `Promise.all` is used for neighbor fetches in [boards/service.ts](../server/src/boards/service.ts#L70-L74). Senior answer mentions transaction client and consistency concerns.
-
-Framework:
-
-- How does React know to re-render after nested list updates in [App.tsx](../client/src/App.tsx#L30-L40)?
-
-System design:
-
-- Design Trello-style ordering. Junior: integer positions. Mid-level: fractional ranks. Senior: concurrent moves, compaction, auditing, websocket fanout, offline reconciliation.
-
-Code review:
-
-- A PR removes `assertBoardMember`. Blocking: IDOR/security regression. Reference [boards/service.ts](../server/src/boards/service.ts#L7-L10).
-
-Behavioral:
-
-- "Tell me about a time you reduced blast radius." Use activity logging inside mutation services as the example.
+- Why does [moveCard](../server/src/boards/service.ts#L70-L74) use `Promise.all` inside a transaction, and what does the transaction not protect against?
+- Why return 404 instead of 403 to a non-member?
+- Design Trello-style ordering. Junior: integer positions. Mid-level: fractional or lexicographic ranks. Senior: concurrent moves, compaction, collation, auditing, fanout.
+- A PR removes `assertBoardMember`. What do you block, and what was already missing?
 
 ## Risk Register
 
 | Risk | Evidence | Impact | Confidence | Suggested fix |
 | --- | --- | --- | --- | --- |
-| Rank strings grow under heavy repeated inserts | [rank.ts](../server/src/boards/rank.ts#L27-L28) | Sorting/storage ugliness | Medium | Background compaction |
-| Full board overfetch | [boards/service.ts](../server/src/boards/service.ts#L28-L41) | Latency on large boards | High | Paginate cards or virtualize |
-| No invite email sender | delivery object at [invitations/service.ts](../server/src/invitations/service.ts#L26-L31) | Incomplete integration | High | Add email outbox |
+| Cross-board card access | Body `boardId` only, [boards/service.ts](../server/src/boards/service.ts#L66-L86) | Data tampering across boards | Confirmed by reading | Verify ownership chain |
+| Demo identity | [index.ts](../server/src/index.ts#L14-L17) | Anyone is `demo-user`, the seeded owner | Confirmed | Real auth |
+| Rank growth | [rank.ts](../server/src/boards/rank.ts#L27-L28) | Long keys after many inserts in one gap | Medium | Background compaction |
+| Collation mismatch | 62-char mixed-case alphabet | Wrong order in DB | Depends on DB | `COLLATE "C"` on rank columns |
+| No invite delivery | [invitations/service.ts](../server/src/invitations/service.ts#L26-L32) | Token returned to caller | High | Email outbox |
 
 ## Verification Notes
 
-Inspected with line-numbered reads on 2026-07-04: rank utility, board service, invitation service, Prisma schema, React app. Commands were not run beyond inspection. No tests exist yet, so testing sections are curriculum recommendations.
+Re-verified on 2026-10-06 by reading every file in this repo plus `packages/shared` in the parent repo. The `rankBetween` outputs and grep results above were produced by running the listed commands on Node 22.16. Nothing was installed or served.
